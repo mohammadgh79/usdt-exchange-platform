@@ -1,3 +1,4 @@
+
 import mongoose, { Types } from "mongoose";
 import { Decimal } from "decimal.js";
 import { Wallet } from "../models/wallet.model.js";
@@ -48,8 +49,6 @@ function validateIdempotencyKey(key: string): string {
 }
 
 function isIdempotencyDuplicateError(error: unknown): boolean {
-  
-
   if (typeof error !== "object" || error === null) {
     return false;
   }
@@ -75,9 +74,7 @@ function isIdempotencyDuplicateError(error: unknown): boolean {
 
   return (
     typeof mongoError.message === "string" &&
-    mongoError.message.includes(
-      "userId_1_idempotencyKey_1",
-    )
+    mongoError.message.includes("userId_1_idempotencyKey_1")
   );
 }
 
@@ -102,8 +99,9 @@ async function getExistingOrder(
     );
   }
 
-  const existingAmount = new Decimal(existingOrder.amount.toString());
-
+  const existingAmount = new Decimal(
+    existingOrder.amount.toString(),
+  );
 
   if (!existingAmount.eq(amount)) {
     throw new AppError(
@@ -150,24 +148,25 @@ export async function buyUsdt(
   if (existingResult) {
     return existingResult;
   }
+
   const limits = await getTransactionLimits();
 
-const minBuyAmount = new Decimal(limits.buyMinUSDT.toString());
-const maxBuyAmount = new Decimal(limits.buyMaxUSDT.toString());
+  const minBuyAmount = new Decimal(limits.buyMinUSDT.toString());
+  const maxBuyAmount = new Decimal(limits.buyMaxUSDT.toString());
 
-if (amountDecimal.lt(minBuyAmount)) {
-  throw new AppError(
-    `حداقل مقدار خرید ${minBuyAmount.toString()} USDT است`,
-    400
-  );
-}
+  if (amountDecimal.lt(minBuyAmount)) {
+    throw new AppError(
+      `حداقل مقدار خرید ${minBuyAmount.toString()} USDT است`,
+      400,
+    );
+  }
 
-if (amountDecimal.gt(maxBuyAmount)) {
-  throw new AppError(
-    `حداکثر مقدار خرید ${maxBuyAmount.toString()} USDT است`,
-    400
-  );
-}
+  if (amountDecimal.gt(maxBuyAmount)) {
+    throw new AppError(
+      `حداکثر مقدار خرید ${maxBuyAmount.toString()} USDT است`,
+      400,
+    );
+  }
 
   const priceValue = await getUsdtPrice();
   const priceDecimal = new Decimal(String(priceValue));
@@ -176,7 +175,9 @@ if (amountDecimal.gt(maxBuyAmount)) {
     throw new AppError("قیمت USDT معتبر نیست", 500);
   }
 
-  const total = toTomanDecimal(amountDecimal.mul(priceDecimal));
+  const total = toTomanDecimal(
+    amountDecimal.mul(priceDecimal),
+  );
 
   const fee = toTomanDecimal(
     total.mul(BUY_FEE_PERCENT).div(100),
@@ -271,6 +272,9 @@ if (amountDecimal.gt(maxBuyAmount)) {
           ],
           { session },
         );
+
+        currentWallet.transactions.push(transactionId);
+        await currentWallet.save({ session });
 
         return {
           wallet: currentWallet,
