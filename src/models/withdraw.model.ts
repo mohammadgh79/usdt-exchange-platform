@@ -23,11 +23,11 @@ const withdrawSchema = new Schema<IWithdraw>(
       enum: ["PENDING", "COMPLETED", "REJECTED"],
     },
     idempotencyKey: {
-     type: String,
-     required: true,
-     trim: true,  
-     },
-     
+    type: String,
+    required: true,
+    trim: true,
+    maxlength: 128,
+    },
 
     transactionId: {
       type: Schema.Types.ObjectId,

@@ -73,6 +73,36 @@ async function getExistingDeposit(
   };
 }
 
+function isIdempotencyDuplicateError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+
+  const mongoError = error as {
+    code?: unknown;
+    keyPattern?: Record<string, unknown>;
+    message?: string;
+  };
+
+  if (mongoError.code !== 11000) {
+    return false;
+  }
+
+  const keyPattern = mongoError.keyPattern;
+
+  if (
+    keyPattern?.userId === 1 &&
+    keyPattern?.idempotencyKey === 1
+  ) {
+    return true;
+  }
+
+  return (
+    typeof mongoError.message === "string" &&
+    mongoError.message.includes("userId_1_idempotencyKey_1")
+  );
+}
+
 export async function createDeposit(
   userId: Types.ObjectId,
   amountToman: string,
@@ -179,18 +209,8 @@ export async function createDeposit(
     });
 
     return result;
-  } catch (error) {
-    if (
-      error &&
-      typeof error === "object" &&
-      "code" in error &&
-      error.code === 11000 &&
-      "keyPattern" in error &&
-      typeof error.keyPattern === "object" &&
-      error.keyPattern !== null &&
-      "userId" in error.keyPattern &&
-      "idempotencyKey" in error.keyPattern
-    ) {
+  } catch (error: unknown) {
+    if (isIdempotencyDuplicateError(error)) {
       const existing = await getExistingDeposit(
         userId,
         key,

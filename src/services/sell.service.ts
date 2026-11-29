@@ -294,7 +294,7 @@ if (amountDecimal.gt(maxSellAmount)) {
       );
 
       
-      const [transaction] = await Transaction.create(
+            const [transaction] = await Transaction.create(
         [
           {
             _id: transactionId,
@@ -308,6 +308,11 @@ if (amountDecimal.gt(maxSellAmount)) {
         ],
         { session },
       );
+
+      if (!updatedWallet) {
+        currentWallet.transactions.push(transactionId);
+        await currentWallet.save({ session });
+      }
 
       return {
         wallet: updatedWallet ?? currentWallet,
