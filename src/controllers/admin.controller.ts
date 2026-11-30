@@ -82,6 +82,12 @@ export const getAdminTransactionAnalyticsReport = asyncHandler(
     if (fromDate > toDate) {
       throw new AppError("تاریخ شروع نباید بعد از تاریخ پایان باشد.", 400);
     }
+    const reportRangeDays =
+     (toDate.getTime() - fromDate.getTime()) / (24 * 60 * 60 * 1000) + 1;
+
+    if (reportRangeDays > 90) {
+      throw new AppError("بازه گزارش نمی‌تواند بیشتر از ۹۰ روز باشد.", 400);
+    }
 
     toDate.setUTCDate(toDate.getUTCDate() + 1);
 

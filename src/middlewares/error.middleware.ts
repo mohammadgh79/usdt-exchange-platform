@@ -1,21 +1,30 @@
-import type { Request, Response, NextFunction } from 'express';
-import { AppError } from '../utils/AppError.js';
+import type { Request, Response, NextFunction } from "express";
+import { AppError } from "../utils/AppError.js";
 
-/**
- * Centralized error-handling middleware. Must be registered last,
- * after all routes, so Express recognizes it as an error handler
- * (identified by having 4 parameters: err, req, res, next).
- */
 export const errorHandler = (
   err: unknown,
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) => {
   if (err instanceof AppError) {
     return res.status(err.statusCode).json({ message: err.message });
   }
 
-  console.error('Unexpected error:', err);
-  res.status(500).json({ message: 'خطای داخلی سرور' });
+  if (typeof err === "object" && err !== null && "type" in err) {
+    if (err.type === "entity.parse.failed") {
+      return res.status(400).json({
+        message: "فرمت JSON درخواست نامعتبر است",
+      });
+    }
+
+    if (err.type === "entity.too.large") {
+      return res.status(413).json({
+        message: "حجم درخواست بیش از حد مجاز است",
+      });
+    }
+  }
+
+  console.error("Unexpected error:", err);
+  return res.status(500).json({ message: "خطای داخلی سرور" });
 };

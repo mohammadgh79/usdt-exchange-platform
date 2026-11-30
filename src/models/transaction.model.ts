@@ -69,6 +69,7 @@ const TransactionSchema = new Schema<ITransaction>(
     timestamps: true,
   },
 );
+TransactionSchema.index({ createdAt: 1 });
 
 TransactionSchema.pre("validate", function () {
   if (this.type === "BUY" || this.type === "SELL") {

@@ -1,132 +1,124 @@
 
 import type { Request, Response } from "express";
-import { Wallet } from "../models/wallet.model.js";
+import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
+import { Wallet } from "../models/wallet.model.js";
 import { User } from "../models/user.model.js";
 import type { AuthRequest } from "../middlewares/auth.middlewares.js";
+import { AppError } from "../utils/AppError.js";
+import { asyncHandler } from "../utils/asyncHandler.js";
 
 const generateToken = (
   userId: string,
   role: "user" | "admin",
   permissions: string[],
 ) => {
-  const secret = process.env.JWT_SECRET as string;
+  const secret = process.env.JWT_SECRET;
 
-  return jwt.sign(
-    { id: userId, role, permissions },
-    secret,
-    { expiresIn: "7d" },
-  );
-};
-
-export const register = async (req: Request, res: Response) => {
-  try {
-    const { name, email, password } = req.body;
-
-    const existingUser = await User.findOne({ email });
-
-    if (existingUser) {
-      return res.status(400).json({
-        message: "این ایمیل قبلاً ثبت‌نام شده",
-      });
-    }
-
-    const user = await User.create({
-      name,
-      email,
-      password,
-      role: "user",
-      permissions: [],
-    });
-
-    await Wallet.create({
-      userId: user.id,
-      amountToman: 0,
-      amountUSDT: 0,
-      transactions: [],
-    });
-
-    const token = generateToken(
-      user.id,
-      user.role,
-      user.permissions,
-    );
-
-    res.status(201).json({
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-      },
-      token,
-    });
-  } catch (error) {
-    res.status(400).json({
-      message: "خطا در ثبت‌نام",
-      error,
-    });
+  if (!secret) {
+    throw new AppError("تنظیمات احراز هویت سرور کامل نیست", 500);
   }
+
+  return jwt.sign({ id: userId, role, permissions }, secret, {
+    expiresIn: "7d",
+  });
 };
 
-export const login = async (req: Request, res: Response) => {
+export const register = asyncHandler(async (req: Request, res: Response) => {
+  const { name, email, password } = req.body;
+  const session = await mongoose.startSession();
+
+  let user: InstanceType<typeof User> | null = null;
+
   try {
-    const { email, password } = req.body;
+    user = await session.withTransaction(async () => {
+      const existingUser = await User.findOne({ email }).session(session);
 
-    const user = await User.findOne({ email });
+      if (existingUser) {
+        throw new AppError("این ایمیل قبلاً ثبت‌نام شده", 409);
+      }
 
-    if (!user) {
-      return res.status(401).json({
-        message: "ایمیل یا رمز عبور اشتباه است",
-      });
-    }
+      const [createdUser] = await User.create(
+        [{ name, email, password, role: "user", permissions: [] }],
+        { session },
+      );
 
-    const isMatch = await user.comparePassword(password);
+      if (!createdUser) {
+        throw new AppError("خطا در ایجاد حساب کاربری", 500);
+      }
 
-    if (!isMatch) {
-      return res.status(401).json({
-        message: "ایمیل یا رمز عبور اشتباه است",
-      });
-    }
+      await Wallet.create(
+        [{
+          userId: createdUser._id,
+          amountToman: 0,
+          amountUSDT: 0,
+          transactions: [],
+        }],
+        { session },
+      );
 
-    const token = generateToken(
-      user.id,
-      user.role,
-      user.permissions ?? [],
-    );
-
-    res.json({
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-      },
-      token,
-    });
+      return createdUser;
+    }) ?? null;
   } catch (error) {
-    res.status(500).json({
-      message: "خطا در ورود",
-      error,
-    });
-  }
-};
-
-export const getMe = async (req: AuthRequest, res: Response) => {
-  try {
-    const user = await User.findById(req.user?.id).select("-password");
-
-    if (!user) {
-      return res.status(404).json({
-        message: "کاربر پیدا نشد",
-      });
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === 11000
+    ) {
+      throw new AppError("این ایمیل قبلاً ثبت‌نام شده", 409);
     }
 
-    res.json(user);
-  } catch (error) {
-    res.status(500).json({
-      message: "خطا در دریافت پروفایل",
-      error,
-    });
+    throw error;
+  } finally {
+    await session.endSession();
   }
-};
+
+  if (!user) {
+    throw new AppError("ثبت‌نام انجام نشد", 500);
+  }
+
+  const token = generateToken(user.id, user.role, user.permissions ?? []);
+
+  return res.status(201).json({
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+    },
+    token,
+  });
+});
+
+export const login = asyncHandler(async (req: Request, res: Response) => {
+  const { email, password } = req.body;
+
+  const user = await User.findOne({ email });
+
+  if (!user || !(await user.comparePassword(password))) {
+    throw new AppError("ایمیل یا رمز عبور اشتباه است", 401);
+  }
+
+  const token = generateToken(user.id, user.role, user.permissions ?? []);
+
+  return res.json({
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+    },
+    token,
+  });
+});
+
+export const getMe = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const user = await User.findById(req.user?.id).select("-password");
+
+  if (!user) {
+    throw new AppError("کاربر پیدا نشد", 404);
+  }
+
+  return res.json(user);
+});

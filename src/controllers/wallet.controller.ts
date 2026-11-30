@@ -5,6 +5,7 @@ import { Transaction } from "../models/transaction.model.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { AppError } from "../utils/AppError.js";
 import { Types } from "mongoose";
+import { transactionPaginationSchema } from "../validators/transaction-query.validator.js";
 
 
 export const getWallet = asyncHandler(
@@ -15,28 +16,13 @@ export const getWallet = asyncHandler(
 
     const userId = new Types.ObjectId(req.user.id);
 
-    const wallet = await Wallet.findOneAndUpdate(
-  { userId },
-  {
-    $setOnInsert: {
-      userId,
-      amountToman: "0",
-      amountUSDT: "0",
-      transactions: [],
-    },
-  },
-  {
-    new: true,
-    upsert: true,
-    setDefaultsOnInsert: true,
-  },
-);
+    const wallet = await Wallet.findOne({ userId });
 
-if (!wallet) {
-  throw new AppError("خطا در دریافت کیف پول", 500);
-}
+    if (!wallet) {
+      throw new AppError("کیف پول حساب کاربری یافت نشد", 500);
+    }
 
-    res.json({
+    return res.json({
       _id: wallet._id,
       userId: wallet.userId,
       amountToman: wallet.amountToman.toString(),
@@ -49,6 +35,7 @@ if (!wallet) {
 );
 
 
+
 export const getTransactions = asyncHandler(
   async (req: AuthRequest, res: Response) => {
     if (!req.user) {
@@ -57,9 +44,14 @@ export const getTransactions = asyncHandler(
 
     const userId = new Types.ObjectId(req.user.id);
 
-    const page = Number(req.query.page) || 1;
-    const limit = Number(req.query.limit) || 5;
-    const skip = (page - 1) * limit;
+   const parsedQuery = transactionPaginationSchema.safeParse(req.query);
+
+if (!parsedQuery.success) {
+  throw new AppError("پارامترهای صفحه‌بندی نامعتبر هستند", 400);
+}
+
+const { page, limit } = parsedQuery.data;
+const skip = (page - 1) * limit;
 
     const transactions = await Transaction.find({
       userId: userId,
@@ -87,48 +79,107 @@ export const getTransactions = asyncHandler(
   },
 );
 
+
 export const getDailySummary = asyncHandler(
-
   async (req: AuthRequest, res: Response) => {
-
     if (!req.user) {
       throw new AppError("دسترسی غیرمجاز", 401);
     }
 
     const userId = new Types.ObjectId(req.user.id);
-    const startOfDay=new Date();
-    startOfDay.setHours(0,0,0,0);
-    const startOfTomorrow=new Date();
-    startOfTomorrow.setHours(0, 0, 0, 0);
-    startOfTomorrow.setDate(startOfTomorrow.getDate()+1);
+
+    // استفاده از UTC برای هماهنگی با گزارش‌های ادمین
+    const startOfDay = new Date();
+    startOfDay.setUTCHours(0, 0, 0, 0);
+
+    const startOfTomorrow = new Date(startOfDay);
+    startOfTomorrow.setUTCDate(startOfTomorrow.getUTCDate() + 1);
+
     const summary = await Transaction.aggregate([
-  {
-    $match: {
-      userId: userId,
-      createdAt: {
-        $gte: startOfDay,
-        $lt: startOfTomorrow,
+      {
+        $match: {
+          userId,
+          createdAt: {
+            $gte: startOfDay,
+            $lt: startOfTomorrow,
+          },
+        },
       },
-    },
-  },
-  {
-    $group:{
-      _id:"$type",
-      count:{
-        $sum:1
+      {
+        $group: {
+          _id: "$type",
+
+          count: {
+            $sum: 1,
+          },
+
+          completedCount: {
+            $sum: {
+              $cond: [{ $eq: ["$status", "COMPLETED"] }, 1, 0],
+            },
+          },
+
+          pendingCount: {
+            $sum: {
+              $cond: [{ $eq: ["$status", "PENDING"] }, 1, 0],
+            },
+          },
+
+          processingCount: {
+            $sum: {
+              $cond: [{ $eq: ["$status", "PROCESSING"] }, 1, 0],
+            },
+          },
+
+          rejectedCount: {
+            $sum: {
+              $cond: [{ $eq: ["$status", "REJECTED"] }, 1, 0],
+            },
+          },
+
+          failedCount: {
+            $sum: {
+              $cond: [{ $eq: ["$status", "FAILED"] }, 1, 0],
+            },
+          },
+
+          cancelledCount: {
+            $sum: {
+              $cond: [{ $eq: ["$status", "CANCELLED"] }, 1, 0],
+            },
+          },
+
+          completedAmountToman: {
+            $sum: {
+              $cond: [
+                { $eq: ["$status", "COMPLETED"] },
+                "$amountToman",
+                0,
+              ],
+            },
+          },
+
+          completedAmountUSDT: {
+            $sum: {
+              $cond: [
+                { $eq: ["$status", "COMPLETED"] },
+                "$amountUSDT",
+                0,
+              ],
+            },
+          },
+        },
       },
-      totalUSDT:{
-        $sum:"$amountUSDT",
-      }
-    }
-  }
-]);
-res.json({
-    summary,
-  })
+      {
+        $sort: {
+          _id: 1,
+        },
+      },
+    ]);
 
-
+    res.json({
+      summary,
+    });
   },
-  
 );
 
