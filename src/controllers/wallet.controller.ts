@@ -80,6 +80,7 @@ const skip = (page - 1) * limit;
 );
 
 
+
 export const getDailySummary = asyncHandler(
   async (req: AuthRequest, res: Response) => {
     if (!req.user) {
@@ -88,82 +89,46 @@ export const getDailySummary = asyncHandler(
 
     const userId = new Types.ObjectId(req.user.id);
 
-    // استفاده از UTC برای هماهنگی با گزارش‌های ادمین
-    const startOfDay = new Date();
-    startOfDay.setUTCHours(0, 0, 0, 0);
+    const parsedQuery = transactionPaginationSchema.safeParse(req.query);
 
-    const startOfTomorrow = new Date(startOfDay);
-    startOfTomorrow.setUTCDate(startOfTomorrow.getUTCDate() + 1);
+    if (!parsedQuery.success) {
+      throw new AppError("پارامترهای صفحه‌بندی نامعتبر هستند", 400);
+    }
 
-    const summary = await Transaction.aggregate([
+    const { page, limit } = parsedQuery.data;
+    const skip = (page - 1) * limit;
+
+    const result = await Transaction.aggregate([
       {
         $match: {
           userId,
-          createdAt: {
-            $gte: startOfDay,
-            $lt: startOfTomorrow,
-          },
+          status: "COMPLETED",
+          type: { $in: ["BUY", "SELL"] },
         },
       },
       {
         $group: {
-          _id: "$type",
-
-          count: {
-            $sum: 1,
-          },
-
-          completedCount: {
-            $sum: {
-              $cond: [{ $eq: ["$status", "COMPLETED"] }, 1, 0],
+          _id: {
+            $dateToString: {
+              format: "%Y-%m-%d",
+              date: "$createdAt",
+              timezone: "UTC",
             },
           },
-
-          pendingCount: {
-            $sum: {
-              $cond: [{ $eq: ["$status", "PENDING"] }, 1, 0],
-            },
-          },
-
-          processingCount: {
-            $sum: {
-              $cond: [{ $eq: ["$status", "PROCESSING"] }, 1, 0],
-            },
-          },
-
-          rejectedCount: {
-            $sum: {
-              $cond: [{ $eq: ["$status", "REJECTED"] }, 1, 0],
-            },
-          },
-
-          failedCount: {
-            $sum: {
-              $cond: [{ $eq: ["$status", "FAILED"] }, 1, 0],
-            },
-          },
-
-          cancelledCount: {
-            $sum: {
-              $cond: [{ $eq: ["$status", "CANCELLED"] }, 1, 0],
-            },
-          },
-
-          completedAmountToman: {
+          buy: {
             $sum: {
               $cond: [
-                { $eq: ["$status", "COMPLETED"] },
-                "$amountToman",
+                { $eq: ["$type", "BUY"] },
+                { $toDouble: "$amountUSDT" },
                 0,
               ],
             },
           },
-
-          completedAmountUSDT: {
+          sell: {
             $sum: {
               $cond: [
-                { $eq: ["$status", "COMPLETED"] },
-                "$amountUSDT",
+                { $eq: ["$type", "SELL"] },
+                { $toDouble: "$amountUSDT" },
                 0,
               ],
             },
@@ -171,15 +136,48 @@ export const getDailySummary = asyncHandler(
         },
       },
       {
-        $sort: {
-          _id: 1,
+        $sort: { _id: -1 },
+      },
+      {
+        $facet: {
+          metadata: [
+            { $count: "totalDays" },
+          ],
+          days: [
+            { $skip: skip },
+            { $limit: limit },
+            {
+              $project: {
+                _id: 0,
+                date: {
+                  $dateFromString: {
+                    dateString: "$_id",
+                    timezone: "UTC",
+                  },
+                },
+                buy: 1,
+                sell: 1,
+              },
+            },
+            { $sort: { date: 1 } },
+          ],
         },
       },
     ]);
 
-    res.json({
-      summary,
+    const days = result[0]?.days ?? [];
+    const totalDays = result[0]?.metadata[0]?.totalDays ?? 0;
+    const totalPages = Math.ceil(totalDays / limit);
+
+    return res.json({
+      days,
+      pagination: {
+        page,
+        limit,
+        totalDays,
+        totalPages,
+      },
+      totalPages,
     });
   },
 );
-

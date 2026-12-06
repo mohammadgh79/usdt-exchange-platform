@@ -15,13 +15,7 @@ import { sellUsdt } from "../services/sell.service.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { AppError } from "../utils/AppError.js";
 
-/**
- * Buys USDT for the authenticated user.
- *
- * Business logic is handled by buy.service.ts.
- *
- * @route POST /buy
- */
+
 export const buy = asyncHandler(
   async (req: AuthRequest, res: Response) => {
     if (!req.user) {

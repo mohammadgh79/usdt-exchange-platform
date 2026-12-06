@@ -200,14 +200,20 @@ async function buildMigrationPlan(
 
     userIdMap.set(oldId, userId);
 
-    usersToInsert.push({
-      _id: user._id,
-      name: String(user.name).trim(),
-      email,
-      password: user.password,
-      role: user.role,
-      createdAt: getDate(user.createdAt),
-      updatedAt: getDate(user.updatedAt),
+   usersToInsert.push({
+       _id: user._id,
+       name: String(user.name).trim(),
+       email,
+       password: user.password,
+       role: user.role,
+       permissions: Array.isArray(user.permissions)
+       ? user.permissions.filter(
+           (permission: unknown): permission is string =>
+             typeof permission === "string",
+         )
+       : [],
+     createdAt: getDate(user.createdAt),
+     updatedAt: getDate(user.updatedAt),
     });
   }
 
