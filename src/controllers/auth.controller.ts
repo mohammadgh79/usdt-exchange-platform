@@ -48,12 +48,14 @@ export const register = asyncHandler(async (req: Request, res: Response) => {
       }
 
       await Wallet.create(
-        [{
-          userId: createdUser._id,
-          amountToman: 0,
-          amountUSDT: 0,
-          transactions: [],
-        }],
+        [
+          {
+            userId: createdUser._id,
+            amountToman: 0,
+            amountUSDT: 0,
+            transactions: [],
+          },
+        ],
         { session },
       );
 
@@ -64,7 +66,11 @@ export const register = asyncHandler(async (req: Request, res: Response) => {
       typeof error === "object" &&
       error !== null &&
       "code" in error &&
-      error.code === 11000
+      error.code === 11000 &&
+      "keyPattern" in error &&
+      typeof error.keyPattern === "object" &&
+      error.keyPattern !== null &&
+      "email" in error.keyPattern
     ) {
       throw new AppError("این ایمیل قبلاً ثبت‌نام شده", 409);
     }

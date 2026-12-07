@@ -27,11 +27,6 @@ router.post(
   validate(loginSchema),
   login,
 );
-router.post(
-  "/register",
-  registerRateLimiter,
-  validate(registerSchema),
-  register,
-);
+
 router.get("/me", protect, getMe);
 export default router;

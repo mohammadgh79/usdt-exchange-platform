@@ -13,8 +13,11 @@ export const connectDB = async () => {
       throw new Error('MONGODB_URI در فایل .env تعریف نشده');
     }
 
-    await mongoose.connect(uri);
+    await mongoose.connect(uri, {
+    dbName: "usdt_exchange",
+    });
     console.log('MongoDB connected successfully');
+    console.log('Connected database:', mongoose.connection.name);
   } catch (error) {
     console.error('MongoDB connection error:', error);
     process.exit(1);
