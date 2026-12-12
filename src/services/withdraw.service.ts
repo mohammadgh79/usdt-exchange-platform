@@ -5,8 +5,12 @@ import { Decimal } from "decimal.js";
 import { Wallet } from "../models/wallet.model.js";
 import { Withdraw } from "../models/withdraw.model.js";
 import { Transaction } from "../models/transaction.model.js";
+import { Account } from "../models/account.model.js";
+
 import { AppError } from "../utils/AppError.js";
+
 import { getTransactionLimits } from "./transaction-limit.service.js";
+import { createJournalEntry } from "./accounting.service.js";
 
 function validateWithdrawAmount(amount: string): Decimal {
   if (typeof amount !== "string" || !/^\d+$/.test(amount)) {
@@ -16,7 +20,10 @@ function validateWithdrawAmount(amount: string): Decimal {
   const parsedAmount = new Decimal(amount);
 
   if (!parsedAmount.isFinite() || parsedAmount.lte(0)) {
-    throw new AppError("مبلغ برداشت باید بیشتر از صفر باشد", 400);
+    throw new AppError(
+      "مبلغ برداشت باید بیشتر از صفر باشد",
+      400,
+    );
   }
 
   return parsedAmount;
@@ -28,13 +35,18 @@ function validateIdempotencyKey(key: string): string {
     !key.trim() ||
     key.trim().length > 128
   ) {
-    throw new AppError("کلید یکتای درخواست معتبر نیست", 400);
+    throw new AppError(
+      "کلید یکتای درخواست معتبر نیست",
+      400,
+    );
   }
 
   return key.trim();
 }
 
-function isIdempotencyDuplicateError(error: unknown): boolean {
+function isIdempotencyDuplicateError(
+  error: unknown,
+): boolean {
   if (typeof error !== "object" || error === null) {
     return false;
   }
@@ -60,7 +72,9 @@ function isIdempotencyDuplicateError(error: unknown): boolean {
 
   return (
     typeof mongoError.message === "string" &&
-    mongoError.message.includes("userId_1_idempotencyKey_1")
+    mongoError.message.includes(
+      "userId_1_idempotencyKey_1",
+    )
   );
 }
 
@@ -95,7 +109,10 @@ async function getExistingWithdraw(
   ]);
 
   if (!wallet || !transaction) {
-    throw new AppError("اطلاعات درخواست برداشت ناقص است", 500);
+    throw new AppError(
+      "اطلاعات درخواست برداشت ناقص است",
+      500,
+    );
   }
 
   return {
@@ -103,6 +120,69 @@ async function getExistingWithdraw(
     withdraw,
     transaction,
   };
+}
+
+async function createWithdrawJournalEntry(
+  transactionId: Types.ObjectId,
+  amount: Decimal,
+  session: mongoose.ClientSession,
+) {
+  const accounts = await Account.find({
+    code: { $in: ["1001", "2001"] },
+    isActive: true,
+  }).session(session);
+
+  const assetAccount = accounts.find(
+    (account) => account.code === "1001",
+  );
+
+  const liabilityAccount = accounts.find(
+    (account) => account.code === "2001",
+  );
+
+  if (!assetAccount || !liabilityAccount) {
+    throw new AppError(
+      "حساب‌های سیستمی برداشت پیدا نشدند یا غیرفعال هستند",
+      500,
+    );
+  }
+
+  if (
+    assetAccount.currency !== "TOMAN" ||
+    liabilityAccount.currency !== "TOMAN"
+  ) {
+    throw new AppError(
+      "ارز حساب‌های حسابداری برداشت معتبر نیست",
+      500,
+    );
+  }
+
+  const amountString = amount.toFixed(0);
+
+  await createJournalEntry(
+    {
+      transactionId,
+      sourceType: "WITHDRAW",
+      description: "ثبت حسابداری برداشت تومانی",
+      lines: [
+        {
+          accountId: liabilityAccount._id,
+          side: "DEBIT",
+          currency: "TOMAN",
+          amount: amountString,
+          baseAmountToman: amountString,
+        },
+        {
+          accountId: assetAccount._id,
+          side: "CREDIT",
+          currency: "TOMAN",
+          amount: amountString,
+          baseAmountToman: amountString,
+        },
+      ],
+    },
+    session,
+  );
 }
 
 export async function createWithdraw(
@@ -152,7 +232,7 @@ export async function createWithdraw(
   );
 
   const negativeAmount128 = Types.Decimal128.fromString(
-    amount.neg().toString(),
+    amount.negated().toString(),
   );
 
   const zero128 = Types.Decimal128.fromString("0");
@@ -172,7 +252,6 @@ export async function createWithdraw(
         throw new AppError("کیف پول پیدا نشد", 404);
       }
 
-      // Deduct the amount only if the wallet has sufficient balance.
       const updatedWallet = await Wallet.findOneAndUpdate(
         {
           userId,
@@ -185,7 +264,7 @@ export async function createWithdraw(
         },
         {
           session,
-          new: true,
+          returnDocument: "after",
         },
       );
 
@@ -224,7 +303,7 @@ export async function createWithdraw(
         },
         {
           session,
-          new: true,
+          returnDocument: "after",
         },
       );
 
@@ -232,6 +311,14 @@ export async function createWithdraw(
         throw new AppError(
           "به‌روزرسانی کیف پول انجام نشد",
           500,
+        );
+      }
+
+      if (updatedWallet) {
+        await createWithdrawJournalEntry(
+          transactionId,
+          amount,
+          session,
         );
       }
 
@@ -243,7 +330,7 @@ export async function createWithdraw(
     });
 
     return result;
-  } catch (error) {
+  } catch (error: unknown) {
     if (isIdempotencyDuplicateError(error)) {
       const existing = await getExistingWithdraw(
         userId,

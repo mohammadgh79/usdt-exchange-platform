@@ -5,8 +5,12 @@ import { Decimal } from "decimal.js";
 import { Deposit } from "../models/deposit.model.js";
 import { Wallet } from "../models/wallet.model.js";
 import { Transaction } from "../models/transaction.model.js";
+import { Account } from "../models/account.model.js";
+
 import { AppError } from "../utils/AppError.js";
+
 import { getTransactionLimits } from "./transaction-limit.service.js";
+import { createJournalEntry } from "./accounting.service.js";
 
 function validateDepositAmount(amount: string): Decimal {
   if (typeof amount !== "string" || !/^\d+$/.test(amount)) {
@@ -16,7 +20,10 @@ function validateDepositAmount(amount: string): Decimal {
   const parsedAmount = new Decimal(amount);
 
   if (!parsedAmount.isFinite() || parsedAmount.lte(0)) {
-    throw new AppError("Deposit amount must be greater than zero", 400);
+    throw new AppError(
+      "Deposit amount must be greater than zero",
+      400,
+    );
   }
 
   return parsedAmount;
@@ -48,7 +55,9 @@ async function getExistingDeposit(
     return null;
   }
 
-  const existingAmount = new Decimal(deposit.amountToman.toString());
+  const existingAmount = new Decimal(
+    deposit.amountToman.toString(),
+  );
 
   if (!existingAmount.eq(amount)) {
     throw new AppError(
@@ -63,7 +72,10 @@ async function getExistingDeposit(
   ]);
 
   if (!wallet || !transaction) {
-    throw new AppError("Incomplete deposit information", 500);
+    throw new AppError(
+      "Incomplete deposit information",
+      500,
+    );
   }
 
   return {
@@ -73,7 +85,9 @@ async function getExistingDeposit(
   };
 }
 
-function isIdempotencyDuplicateError(error: unknown): boolean {
+function isIdempotencyDuplicateError(
+  error: unknown,
+): boolean {
   if (typeof error !== "object" || error === null) {
     return false;
   }
@@ -99,7 +113,72 @@ function isIdempotencyDuplicateError(error: unknown): boolean {
 
   return (
     typeof mongoError.message === "string" &&
-    mongoError.message.includes("userId_1_idempotencyKey_1")
+    mongoError.message.includes(
+      "userId_1_idempotencyKey_1",
+    )
+  );
+}
+
+async function createDepositJournalEntry(
+  transactionId: Types.ObjectId,
+  amount: Decimal,
+  session: mongoose.ClientSession,
+) {
+  const accounts = await Account.find({
+    code: { $in: ["1001", "2001"] },
+    isActive: true,
+  }).session(session);
+
+  const assetAccount = accounts.find(
+    (account) => account.code === "1001",
+  );
+
+  const liabilityAccount = accounts.find(
+    (account) => account.code === "2001",
+  );
+
+  if (!assetAccount || !liabilityAccount) {
+    throw new AppError(
+      "Deposit accounting system accounts are missing or inactive",
+      500,
+    );
+  }
+
+  if (
+    assetAccount.currency !== "TOMAN" ||
+    liabilityAccount.currency !== "TOMAN"
+  ) {
+    throw new AppError(
+      "Deposit accounting account currency is invalid",
+      500,
+    );
+  }
+
+  const amountString = amount.toFixed(0);
+
+  await createJournalEntry(
+    {
+      transactionId,
+      sourceType: "DEPOSIT",
+      description: "ثبت حسابداری واریز تومانی",
+      lines: [
+        {
+          accountId: assetAccount._id,
+          side: "DEBIT",
+          currency: "TOMAN",
+          amount: amountString,
+          baseAmountToman: amountString,
+        },
+        {
+          accountId: liabilityAccount._id,
+          side: "CREDIT",
+          currency: "TOMAN",
+          amount: amountString,
+          baseAmountToman: amountString,
+        },
+      ],
+    },
+    session,
   );
 }
 
@@ -140,12 +219,15 @@ export async function createDeposit(
 
   if (amount.gt(maxDepositAmount)) {
     throw new AppError(
-      `Maximum deposit amount is ${maxDepositAmount.toString()} Toman`,
+      `حداکثر مبلغ واریز ${maxDepositAmount.toString()} تومان است`,
       400,
     );
   }
 
-  const amount128 = Types.Decimal128.fromString(amount.toString());
+  const amount128 = Types.Decimal128.fromString(
+    amount.toString(),
+  );
+
   const zero128 = Types.Decimal128.fromString("0");
 
   const depositId = new Types.ObjectId();
@@ -155,17 +237,22 @@ export async function createDeposit(
 
   try {
     const result = await session.withTransaction(async () => {
-      const wallet = await Wallet.findOne({ userId }).session(session);
+      const wallet = await Wallet.findOne({
+        userId,
+      }).session(session);
 
       if (!wallet) {
         throw new AppError("Wallet not found", 404);
       }
 
-      const walletAmount = new Decimal(wallet.amountToman.toString());
+      const walletAmount = new Decimal(
+        wallet.amountToman.toString(),
+      );
+
       const newBalance = walletAmount.plus(amount);
 
       wallet.amountToman = Types.Decimal128.fromString(
-        newBalance.toString(),
+        newBalance.toFixed(0),
       );
 
       wallet.transactions.push(transactionId);
@@ -187,6 +274,13 @@ export async function createDeposit(
         { session },
       );
 
+      if (!transaction) {
+        throw new AppError(
+          "Deposit transaction creation failed",
+          500,
+        );
+      }
+
       const [deposit] = await Deposit.create(
         [
           {
@@ -199,6 +293,19 @@ export async function createDeposit(
           },
         ],
         { session },
+      );
+
+      if (!deposit) {
+        throw new AppError(
+          "Deposit creation failed",
+          500,
+        );
+      }
+
+      await createDepositJournalEntry(
+        transactionId,
+        amount,
+        session,
       );
 
       return {

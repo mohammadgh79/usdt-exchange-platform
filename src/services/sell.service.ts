@@ -1,28 +1,27 @@
 
 import mongoose, { Types } from "mongoose";
 import { Decimal } from "decimal.js";
+
 import { getTransactionLimits } from "./transaction-limit.service.js";
- 
+import { getUsdtPrice } from "./price.service.js";
+import { createSellJournalEntry } from "./accounting.service.js";
+
 import { Wallet } from "../models/wallet.model.js";
 import { Order } from "../models/order.model.js";
 import { Transaction } from "../models/transaction.model.js";
 
 import { AppError } from "../utils/AppError.js";
-import { getUsdtPrice } from "./price.service.js";
 
 const SELL_FEE_PERCENT = 0.99;
 const TAX_PERCENT = 10;
-
 
 function toDecimal128(value: Decimal): Types.Decimal128 {
   return Types.Decimal128.fromString(value.toString());
 }
 
-
 function toTomanDecimal(value: Decimal): Decimal {
   return value.toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
 }
-
 
 function validateIdempotencyKey(key: string): string {
   if (
@@ -35,7 +34,6 @@ function validateIdempotencyKey(key: string): string {
 
   return key.trim();
 }
-
 
 function validateAmount(amount: string): Decimal {
   if (
@@ -53,7 +51,6 @@ function validateAmount(amount: string): Decimal {
 
   return parsedAmount;
 }
-
 
 async function getExistingOrder(
   userId: Types.ObjectId,
@@ -111,7 +108,6 @@ async function getExistingOrder(
   };
 }
 
-
 function isIdempotencyDuplicateError(
   error: unknown,
 ): boolean {
@@ -146,17 +142,14 @@ function isIdempotencyDuplicateError(
   );
 }
 
-
 export async function sellUsdt(
   amount: string,
   userId: Types.ObjectId,
   idempotencyKey: string,
 ) {
-  
   const amountDecimal = validateAmount(amount);
   const validKey = validateIdempotencyKey(idempotencyKey);
 
- 
   const existingResult = await getExistingOrder(
     userId,
     validKey,
@@ -166,26 +159,31 @@ export async function sellUsdt(
   if (existingResult) {
     return existingResult;
   }
+
   const limits = await getTransactionLimits();
 
-const minSellAmount = new Decimal(limits.sellMinUSDT.toString());
-const maxSellAmount = new Decimal(limits.sellMaxUSDT.toString());
-
-if (amountDecimal.lt(minSellAmount)) {
-  throw new AppError(
-    `حداقل مقدار فروش ${minSellAmount.toString()} USDT است`,
-    400
+  const minSellAmount = new Decimal(
+    limits.sellMinUSDT.toString(),
   );
-}
 
-if (amountDecimal.gt(maxSellAmount)) {
-  throw new AppError(
-    `حداکثر مقدار فروش ${maxSellAmount.toString()} USDT است`,
-    400
+  const maxSellAmount = new Decimal(
+    limits.sellMaxUSDT.toString(),
   );
-}
 
-  
+  if (amountDecimal.lt(minSellAmount)) {
+    throw new AppError(
+      `حداقل مقدار فروش ${minSellAmount.toString()} USDT است`,
+      400,
+    );
+  }
+
+  if (amountDecimal.gt(maxSellAmount)) {
+    throw new AppError(
+      `حداکثر مقدار فروش ${maxSellAmount.toString()} USDT است`,
+      400,
+    );
+  }
+
   const price = await getUsdtPrice();
   const priceDecimal = new Decimal(String(price));
 
@@ -193,7 +191,6 @@ if (amountDecimal.gt(maxSellAmount)) {
     throw new AppError("قیمت تتر معتبر نیست", 500);
   }
 
-  
   const total = toTomanDecimal(
     amountDecimal.mul(priceDecimal),
   );
@@ -215,7 +212,6 @@ if (amountDecimal.gt(maxSellAmount)) {
     );
   }
 
-  
   const amount128 = toDecimal128(amountDecimal);
   const price128 = toDecimal128(priceDecimal);
   const total128 = toDecimal128(total);
@@ -227,16 +223,13 @@ if (amountDecimal.gt(maxSellAmount)) {
     amountDecimal.negated(),
   );
 
-  
   const orderId = new Types.ObjectId();
   const transactionId = new Types.ObjectId();
 
- 
   const session = await mongoose.startSession();
 
   try {
     const result = await session.withTransaction(async () => {
-      
       const currentWallet = await Wallet.findOne({
         userId,
       }).session(session);
@@ -245,7 +238,6 @@ if (amountDecimal.gt(maxSellAmount)) {
         throw new AppError("کیف پول پیدا نشد", 404);
       }
 
-      
       const updatedWallet = await Wallet.findOneAndUpdate(
         {
           userId,
@@ -262,7 +254,7 @@ if (amountDecimal.gt(maxSellAmount)) {
         },
         {
           session,
-          new: true,
+          returnDocument: "after",
         },
       );
 
@@ -270,7 +262,6 @@ if (amountDecimal.gt(maxSellAmount)) {
         ? "COMPLETED"
         : "REJECTED";
 
-      
       const [order] = await Order.create(
         [
           {
@@ -293,8 +284,7 @@ if (amountDecimal.gt(maxSellAmount)) {
         { session },
       );
 
-      
-            const [transaction] = await Transaction.create(
+      const [transaction] = await Transaction.create(
         [
           {
             _id: transactionId,
@@ -309,7 +299,19 @@ if (amountDecimal.gt(maxSellAmount)) {
         { session },
       );
 
-      if (!updatedWallet) {
+      if (updatedWallet) {
+        await createSellJournalEntry(
+          {
+            transactionId,
+            amountUSDT: amountDecimal.toString(),
+            totalToman: total.toFixed(0),
+            feeToman: fee.toFixed(0),
+            taxToman: tax.toFixed(0),
+            finalAmountToman: finalAmount.toFixed(0),
+          },
+          session,
+        );
+      } else {
         currentWallet.transactions.push(transactionId);
         await currentWallet.save({ session });
       }

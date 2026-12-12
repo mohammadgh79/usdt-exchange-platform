@@ -1,12 +1,16 @@
 
 import mongoose, { Types } from "mongoose";
 import { Decimal } from "decimal.js";
+
 import { Wallet } from "../models/wallet.model.js";
 import { Order } from "../models/order.model.js";
 import { Transaction } from "../models/transaction.model.js";
+
 import { AppError } from "../utils/AppError.js";
+
 import { getUsdtPrice } from "./price.service.js";
 import { getTransactionLimits } from "./transaction-limit.service.js";
+import { createBuyJournalEntry } from "./accounting.service.js";
 
 const BUY_FEE_PERCENT = 1.5;
 const TAX_PERCENT = 10;
@@ -231,7 +235,7 @@ export async function buyUsdt(
         },
         {
           session,
-          new: true,
+          returnDocument: "after",
         },
       );
 
@@ -318,6 +322,18 @@ export async function buyUsdt(
           },
         ],
         { session },
+      );
+
+      await createBuyJournalEntry(
+        {
+          transactionId,
+          amountUSDT: amountDecimal.toString(),
+          totalToman: total.toFixed(0),
+          feeToman: fee.toFixed(0),
+          taxToman: tax.toFixed(0),
+          finalAmountToman: finalAmount.toFixed(0),
+        },
+        session,
       );
 
       return {

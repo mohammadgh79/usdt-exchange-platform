@@ -70,27 +70,27 @@ export const getAdminTransactionAnalytics = async (
       Transaction.aggregate([
         {
           $match: {
-            createdAt: {
-              $gte: fromDate,
-              $lt: toDate,
-            },
+          createdAt: {
+          $gte: fromDate,
+          $lt: toDate,
           },
         },
+      },
         {
           $group: {
-            _id: {
+          _id: {
               date: {
-                $dateToString: {
-                  format: "%Y-%m-%d",
-                  date: "$createdAt",
-                  timezone: "UTC",
-                },
+              $dateToString: {
+              format: "%Y-%m-%d",
+              date: "$createdAt",
+              timezone: "UTC",
               },
+            },
               type: "$type",
             },
             count: { $sum: 1 },
             completedCount: {
-              $sum: {
+             $sum: {
                 $cond: [
                   { $eq: ["$status", "COMPLETED"] },
                   1,
@@ -100,7 +100,7 @@ export const getAdminTransactionAnalytics = async (
             },
             completedAmountToman: {
               $sum: {
-                $cond: [
+              $cond: [
                   { $eq: ["$status", "COMPLETED"] },
                   "$amountToman",
                   0,
@@ -130,8 +130,8 @@ export const getAdminTransactionAnalytics = async (
         {
           $match: {
             createdAt: {
-              $gte: fromDate,
-              $lt: toDate,
+            $gte: fromDate,
+            $lt: toDate,
             },
           },
         },
